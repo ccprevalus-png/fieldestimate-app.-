@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FieldEstimate — Estimate builder</title>
+<link rel="stylesheet" href="/style.css" />
+<style>
+  .body-grid { display: grid; grid-template-columns: 1fr 220px; }
+  .items-col { padding: 18px; border-right: 1px solid var(--border); }
+  thead th { text-align: left; font-weight: 400; color: var(--text-secondary); padding: 6px 6px; border-bottom: 1px solid var(--border); }
+  thead th.num, td.num { text-align: right; }
+  tbody td { padding: 6px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tbody input {
+    width: 100%; border: 1px solid transparent; background: transparent;
+    font-family: inherit; font-size: 13px; padding: 4px 6px; border-radius: 4px;
+  }
+  tbody input:hover, tbody input:focus { border-color: var(--border-strong); background: var(--surface-1); outline: none; }
+  tbody input.num { text-align: right; width: 70px; }
+  td.line-total { text-align: right; font-variant-numeric: tabular-nums; padding-right: 10px; white-space: nowrap; }
+  td.remove-cell { width: 28px; padding: 0; text-align: center; }
+  .assembly-col { padding: 18px; }
+  .assembly-col .label { font-size: 12px; color: var(--text-secondary); margin: 0 0 8px; }
+  .assembly-item { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; font-size: 12px; margin-bottom: 6px; cursor: pointer; }
+  .assembly-item:hover { border-color: var(--accent); background: var(--bg-accent); }
+  .assembly-item .a-name { font-weight: 500; }
+  .assembly-item .a-detail { color: var(--text-muted); font-size: 11px; }
+  .totals-wrap { border-top: 1px solid var(--border); padding: 14px 20px; display: flex; justify-content: flex-end; }
+  .totals-table td { padding: 4px 0; }
+  .totals-table td.t-label { color: var(--text-secondary); padding-right: 18px; }
+  .totals-table td.t-val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .totals-table tr.total-row td { padding-top: 8px; border-top: 1px solid var(--border); font-weight: 600; font-size: 14px; }
+  .rate-input { width: 42px; border: 1px solid var(--border-strong); border-radius: 4px; font-family: inherit; font-size: 12px; text-align: right; padding: 2px 4px; }
+  #saveStatus { font-size: 11px; color: var(--text-muted); margin-right: 8px; align-self: center; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div>
+      <p class="proj-name" id="projName">Loading…</p>
+      <p class="proj-sub" id="projSub"></p>
+    </div>
+    <div class="actions">
+      <span id="saveStatus"></span>
+      <a href="/">
+        <button>All projects</button>
+      </a>
+      <span id="accountBox"></span>
+    </div>
+  </div>
+  <div class="tabs">
+    <a class="tab active" href="#">Estimate</a>
+    <a class="tab" id="takeoffLink" href="#">Takeoff</a>
+    <a class="tab" id="proposalLink" href="#">Proposal</a>
+  </div>
+  <div class="body-grid">
+    <div class="items-col">
+      <table>
+        <thead>
+          <tr><th>Description</th><th class="num">Qty</th><th class="num">Unit cost</th><th class="num">Total</th><th></th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <button id="addRow" style="margin-top:12px"><i>+</i> Add line item</button>
+    </div>
+    <div class="assembly-col">
+      <p class="label">Assembly library — click to add</p>
+      <div id="assemblyList"></div>
+    </div>
+  </div>
+  <div class="totals-wrap">
+    <table class="totals-table">
+      <tr><td class="t-label">Subtotal</td><td class="t-val" id="subOut">$0</td></tr>
+      <tr><td class="t-label">Markup <input id="markup" type="text" class="rate-input" />%</td><td class="t-val" id="markOut">$0</td></tr>
+      <tr><td class="t-label">Tax <input id="tax" type="text" class="rate-input" />%</td><td class="t-val" id="taxOut">$0</td></tr>
+      <tr class="total-row"><td class="t-label">Total</td><td class="t-val" id="totOut">$0</td></tr>
+    </table>
+  </div>
+  <div class="note">Every edit saves to the backend automatically (debounced). Reload the page to confirm it persisted.</div>
+</div>
+
+<script src="/auth.js"></script>
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const projectId = params.get("project") || "1";
+  document.getElementById("takeoffLink").href = `/takeoff.html?project=${projectId}`;
+  document.getElementById("proposalLink").href = `/proposal.html?project=${projectId}`;
+
+  const fmt = (n) => "$" + Math.round(n).toLocaleString("en-US");
+  let saveTimer = null;
+
+  const assemblies = [
+    { name: "Framing — interior wall", detail: "labor + material bundle", description: "Framing — interior wall", unit: "lf", qty: 10, unit_cost: 24 },
+    { name: "Drywall — hang and finish", detail: "labor + material bundle", description: "Drywall — hang and finish", unit: "sf", qty: 100, unit_cost: 3.25 },
+    { name: "Plumbing — kitchen rough-in", detail: "labor + material bundle", description: "Plumbing — kitchen rough-in", unit: "ea", qty: 1, unit_cost: 1450 },
+  ];
+
+  function setStatus(text) {
+    document.getElementById("saveStatus").textContent = text;
+    if (text === "Saved") setTimeout(() => { document.getElementById("saveStatus").textContent = ""; }, 1200);
+  }
+
+  function renderAssemblies() {
+    const el = document.getElementById("assemblyList");
+    el.innerHTML = "";
+    assemblies.forEach((a) => {
+      const div = document.createElement("div");
+      div.className = "assembly-item";
+      div.innerHTML = `<div class="a-name">${a.name}</div><div class="a-detail">${a.detail}</div>`;
+      div.addEventListener("click", async () => {
+        setStatus("Saving…");
+        await fetch(`/api/projects/${projectId}/line-items`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(a),
+        });
+        setStatus("Saved");
+        await loadAndRender();
+      });
+      el.appendChild(div);
+    });
+  }
+
+  function renderTotals(totals) {
+    document.getElementById("subOut").textContent = fmt(totals.subtotal);
+    document.getElementById("markOut").textContent = fmt(totals.markupAmt);
+    document.getElementById("taxOut").textContent = fmt(totals.taxAmt);
+    document.getElementById("totOut").textContent = fmt(totals.total);
+  }
+
+  function renderItems(items) {
+    const rows = document.getElementById("rows");
+    rows.innerHTML = "";
+    items.forEach((it) => {
+      const tr = document.createElement("tr");
+      const lt = (it.qty || 0) * (it.unit_cost || 0);
+      tr.innerHTML = `
+        <td><input value="${it.description}" data-id="${it.id}" data-f="description" /></td>
+        <td class="num"><input class="num" value="${it.qty}" data-id="${it.id}" data-f="qty" /></td>
+        <td class="num"><input class="num" value="${it.unit_cost}" data-id="${it.id}" data-f="unit_cost" /></td>
+        <td class="line-total">${fmt(lt)}</td>
+        <td class="remove-cell"><button class="icon-btn" data-remove="${it.id}" aria-label="Remove">×</button></td>
+      `;
+      rows.appendChild(tr);
+    });
+
+    rows.querySelectorAll("input").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        clearTimeout(saveTimer);
+        setStatus("Editing…");
+        saveTimer = setTimeout(() => saveLineItem(inp.dataset.id), 500);
+      });
+    });
+    rows.querySelectorAll("[data-remove]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        setStatus("Saving…");
+        await fetch(`/api/line-items/${btn.dataset.remove}`, { method: "DELETE" });
+        setStatus("Saved");
+        await loadAndRender();
+      });
+    });
+  }
+
+  async function saveLineItem(id) {
+    const row = [...document.querySelectorAll(`[data-id="${id}"]`)];
+    const body = {};
+    row.forEach((inp) => {
+      body[inp.dataset.f] = inp.dataset.f === "qty" || inp.dataset.f === "unit_cost"
+        ? parseFloat(inp.value.replace(/[^0-9.]/g, "")) || 0
+        : inp.value;
+    });
+    const res = await fetch(`/api/line-items/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const full = await res.json();
+    renderTotals(full.totals);
+    setStatus("Saved");
+  }
+
+  async function saveRates() {
+    const markup_pct = parseFloat(document.getElementById("markup").value) || 0;
+    const tax_pct = parseFloat(document.getElementById("tax").value) || 0;
+    setStatus("Saving…");
+    const res = await fetch(`/api/projects/${projectId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markup_pct, tax_pct, name: document.getElementById("projName").textContent, client_name: "", status: "draft" }),
+    });
+    const full = await res.json();
+    renderTotals(full.totals);
+    setStatus("Saved");
+  }
+
+  async function loadAndRender() {
+    const res = await fetch(`/api/projects/${projectId}`);
+    const full = await res.json();
+    document.getElementById("projName").textContent = full.project.name;
+    document.getElementById("projSub").textContent = `Estimate · ${full.project.status} · ${full.project.client_name || "no client set"}`;
+    document.getElementById("markup").value = full.project.markup_pct;
+    document.getElementById("tax").value = full.project.tax_pct;
+    renderItems(full.items);
+    renderTotals(full.totals);
+  }
+
+  document.getElementById("addRow").addEventListener("click", async () => {
+    setStatus("Saving…");
+    await fetch(`/api/projects/${projectId}/line-items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ description: "New line item", unit: "ea", qty: 1, unit_cost: 0 }),
+    });
+    setStatus("Saved");
+    await loadAndRender();
+  });
+
+  document.getElementById("markup").addEventListener("input", () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveRates, 500);
+  });
+  document.getElementById("tax").addEventListener("input", () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveRates, 500);
+  });
+
+  (async () => {
+    const me = await fe_requireAuth();
+    if (!me) return;
+    fe_renderAccountBadge(document.getElementById("accountBox"), me);
+    renderAssemblies();
+    loadAndRender();
+  })();
+</script>
+</body>
+</html>

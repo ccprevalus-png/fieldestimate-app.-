@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FieldEstimate — Takeoff</title>
+<link rel="stylesheet" href="/style.css" />
+<style>
+  .toolbar { width: 46px; border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 6px; }
+  .toolbar button { width: 34px; height: 34px; padding: 0; font-size: 12px; }
+  .toolbar button.active { border-color: var(--accent); color: var(--accent); background: var(--bg-accent); }
+  .canvas-wrap { flex: 1; background: var(--surface-1); display: flex; align-items: flex-start; justify-content: center; padding: 12px; overflow: auto; min-height: 320px; position: relative; }
+  #uploadPrompt { text-align: center; color: var(--text-muted); font-size: 13px; padding: 40px 20px; }
+  #uploadPrompt input { display: none; }
+  #canvas { border: 1px solid var(--border); background: white; cursor: crosshair; }
+  .side { width: 230px; border-left: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; }
+  .side .label { font-size: 12px; color: var(--text-secondary); margin: 0 0 8px; }
+  .scale-status { font-size: 12px; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-1); margin-bottom: 12px; }
+  .scale-status.set { background: var(--bg-accent); color: var(--accent); }
+  .meas-row { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .meas-row .m-label { flex: 1; }
+  .meas-row .m-val { color: var(--text-secondary); white-space: nowrap; }
+  .body-row { display: flex; }
+  .file-btn { margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div>
+      <p class="proj-name" id="projName">Loading…</p>
+      <p class="proj-sub" id="projSub">Takeoff</p>
+    </div>
+    <div class="actions">
+      <button id="sendBtn" class="primary" disabled>Send checked to estimate</button>
+      <a href="/"><button>All projects</button></a>
+      <span id="accountBox"></span>
+    </div>
+  </div>
+  <div class="tabs">
+    <a class="tab" id="estimateLink" href="#">Estimate</a>
+    <a class="tab active" href="#">Takeoff</a>
+    <a class="tab" id="proposalLink" href="#">Proposal</a>
+  </div>
+  <div class="body-row">
+    <div class="toolbar" id="toolbar">
+      <button data-mode="scale" title="Set scale" aria-label="Set scale">📏</button>
+      <button data-mode="linear" title="Measure linear" aria-label="Measure linear">📐</button>
+      <button data-mode="count" title="Count items" aria-label="Count items">#</button>
+      <button data-mode="none" title="Pan / view" aria-label="View">◻</button>
+    </div>
+    <div class="canvas-wrap" id="canvasWrap">
+      <div id="uploadPrompt">
+        Upload a plan (PDF, PNG, or JPG) to begin.<br /><br />
+        <label class="file-btn">
+          <button type="button" onclick="document.getElementById('fileInput').click()">Upload plan</button>
+          <input type="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg" />
+        </label>
+      </div>
+      <canvas id="canvas" width="700" height="500" style="display:none"></canvas>
+    </div>
+    <div class="side">
+      <p class="label">Scale</p>
+      <div class="scale-status" id="scaleStatus">Not set. Use the ruler tool, click two points on a known dimension, then enter the real distance.</div>
+      <label class="file-btn" style="margin-bottom:16px">
+        <button type="button" onclick="document.getElementById('fileInput2').click()">Replace plan</button>
+        <input type="file" id="fileInput2" accept=".pdf,.png,.jpg,.jpeg" style="display:none" />
+      </label>
+      <p class="label">Measurements</p>
+      <div id="measList" style="flex:1;overflow:auto"></div>
+    </div>
+  </div>
+  <div class="note">Click a tool, then click points on the plan. Set the scale first — measurements need it to convert pixels to real units.</div>
+</div>
+
+<script src="/auth.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+  if (window["pdfjsLib"]) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const projectId = params.get("project") || "1";
+  document.getElementById("estimateLink").href = `/estimate.html?project=${projectId}`;
+  document.getElementById("proposalLink").href = `/proposal.html?project=${projectId}`;
+
+  const canvas = document.getElementById("canvas");
+  const ctx = canvas.getContext("2d");
+  const canvasWrap = document.getElementById("canvasWrap");
+  const uploadPrompt = document.getElementById("uploadPrompt");
+
+  let currentPlan = null; // {id, scale_px_per_unit, scale_unit}
+  let mode = "none";
+  let pendingPoints = [];
+  let baseImage = null; // drawn image (HTMLImageElement or canvas snapshot)
+  let checkedIds = new Set();
+
+  function setMode(m) {
+    mode = m;
+    pendingPoints = [];
+    document.querySelectorAll("#toolbar button").forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
+  }
+  document.querySelectorAll("#toolbar button").forEach((b) => {
+    b.addEventListener("click", () => setMode(b.dataset.mode));
+  });
+  setMode("none");
+
+  function redrawBase() {
+    if (!baseImage) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(baseImage, 0, 0, canvas.width, canvas.height);
+  }
+
+  function drawPoint(x, y, colorFill) {
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = colorFill || "#2E5395";
+    ctx.fill();
+  }
+  function drawLine(x1, y1, x2, y2, color) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = color || "#2E5395";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function loadFileToCanvas(file) {
+    canvas.style.display = "block";
+    uploadPrompt.style.display = "none";
+
+    if (file.type === "application/pdf") {
+      const buf = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      const page = await pdf.getPage(1);
+      const viewport = page.getViewport({ scale: 1 });
+      const targetWidth = 700;
+      const scaleFactor = targetWidth / viewport.width;
+      const scaledViewport = page.getViewport({ scale: scaleFactor });
+      canvas.width = scaledViewport.width;
+      canvas.height = scaledViewport.height;
+      await page.render({ canvasContext: ctx, viewport: scaledViewport }).promise;
+      baseImage = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      // Store as an ImageBitmap-like snapshot via a temp canvas so redraw works.
+      const snap = document.createElement("canvas");
+      snap.width = canvas.width;
+      snap.height = canvas.height;
+      snap.getContext("2d").putImageData(baseImage, 0, 0);
+      baseImage = snap;
+    } else {
+      const img = new Image();
+      const dataUrl = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.readAsDataURL(file);
+      });
+      await new Promise((resolve) => {
+        img.onload = resolve;
+        img.src = dataUrl;
+      });
+      const targetWidth = 700;
+      const scaleFactor = targetWidth / img.width;
+      canvas.width = targetWidth;
+      canvas.height = img.height * scaleFactor;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      baseImage = img;
+      // redraw with correct target size (img natural size draw already applied above)
+    }
+    redrawBase();
+  }
+
+  async function handleUpload(file) {
+    await loadFileToCanvas(file);
+    const data_base64 = await fileToBase64(file);
+    const res = await fetch(`/api/projects/${projectId}/plan`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename: file.name, mime_type: file.type, data_base64 }),
+    });
+    const full = await res.json();
+    currentPlan = full.plan;
+    renderScaleStatus();
+    renderMeasurements(full.measurements);
+  }
+
+  document.getElementById("fileInput").addEventListener("change", (e) => {
+    if (e.target.files[0]) handleUpload(e.target.files[0]);
+  });
+  document.getElementById("fileInput2").addEventListener("change", (e) => {
+    if (e.target.files[0]) handleUpload(e.target.files[0]);
+  });
+
+  function renderScaleStatus() {
+    const el = document.getElementById("scaleStatus");
+    if (currentPlan && currentPlan.scale_px_per_unit) {
+      el.textContent = `Scale set: ${currentPlan.scale_px_per_unit.toFixed(1)} px = 1 ${currentPlan.scale_unit}`;
+      el.classList.add("set");
+    } else {
+      el.textContent = "Not set. Use the ruler tool, click two points on a known dimension, then enter the real distance.";
+      el.classList.remove("set");
+    }
+  }
+
+  function renderMeasurements(list) {
+    const el = document.getElementById("measList");
+    el.innerHTML = "";
+    if (!list || list.length === 0) {
+      el.innerHTML = '<p style="font-size:12px;color:var(--text-muted)">No measurements yet.</p>';
+      updateSendBtn();
+      return;
+    }
+    list.forEach((m) => {
+      const row = document.createElement("div");
+      row.className = "meas-row";
+      row.innerHTML = `
+        <input type="checkbox" data-id="${m.id}" ${checkedIds.has(m.id) ? "checked" : ""} />
+        <span class="m-label">${m.label}</span>
+        <span class="m-val">${m.value} ${m.unit}</span>
+        <button class="icon-btn" data-del="${m.id}" aria-label="Delete">×</button>
+      `;
+      el.appendChild(row);
+    });
+    el.querySelectorAll("input[type=checkbox]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const id = Number(cb.dataset.id);
+        if (cb.checked) checkedIds.add(id); else checkedIds.delete(id);
+        updateSendBtn();
+      });
+    });
+    el.querySelectorAll("[data-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await fetch(`/api/measurements/${btn.dataset.del}`, { method: "DELETE" });
+        checkedIds.delete(Number(btn.dataset.del));
+        await refresh();
+      });
+    });
+    updateSendBtn();
+  }
+
+  function updateSendBtn() {
+    document.getElementById("sendBtn").disabled = checkedIds.size === 0;
+  }
+
+  canvas.addEventListener("click", async (e) => {
+    if (mode === "none" || !baseImage) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (mode === "scale") {
+      pendingPoints.push({ x, y });
+      redrawBase();
+      pendingPoints.forEach((pt) => drawPoint(pt.x, pt.y, "#D85A30"));
+      if (pendingPoints.length === 2) {
+        drawLine(pendingPoints[0].x, pendingPoints[0].y, pendingPoints[1].x, pendingPoints[1].y, "#D85A30");
+        const pixelDist = Math.hypot(pendingPoints[1].x - pendingPoints[0].x, pendingPoints[1].y - pendingPoints[0].y);
+        const realDist = parseFloat(prompt("Real-world distance for this line (e.g. 18):", "10"));
+        pendingPoints = [];
+        if (realDist && realDist > 0) {
+          const unit = prompt("Unit (ft, in, m):", "ft") || "ft";
+          const scalePxPerUnit = pixelDist / realDist;
+          if (currentPlan) {
+            const res = await fetch(`/api/plans/${currentPlan.id}/scale`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ scale_px_per_unit: scalePxPerUnit, scale_unit: unit }),
+            });
+            const full = await res.json();
+            currentPlan = full.plan;
+            renderScaleStatus();
+          }
+        }
+        redrawBase();
+      }
+      return;
+    }
+
+    if (mode === "linear") {
+      if (!currentPlan || !currentPlan.scale_px_per_unit) {
+        alert("Set the scale first with the ruler tool.");
+        setMode("none");
+        return;
+      }
+      pendingPoints.push({ x, y });
+      redrawBase();
+      redrawSavedOverlay();
+      pendingPoints.forEach((pt) => drawPoint(pt.x, pt.y, "#2E5395"));
+      if (pendingPoints.length === 2) {
+        drawLine(pendingPoints[0].x, pendingPoints[0].y, pendingPoints[1].x, pendingPoints[1].y, "#2E5395");
+        const pixelDist = Math.hypot(pendingPoints[1].x - pendingPoints[0].x, pendingPoints[1].y - pendingPoints[0].y);
+        const realDist = pixelDist / currentPlan.scale_px_per_unit;
+        pendingPoints = [];
+        const label = prompt("Label this measurement:", "Measurement") || "Measurement";
+        const res = await fetch(`/api/projects/${projectId}/measurements`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plan_id: currentPlan.id, type: "linear", label, value: Math.round(realDist * 100) / 100, unit: currentPlan.scale_unit }),
+        });
+        const full = await res.json();
+        renderMeasurements(full.measurements);
+      }
+      return;
+    }
+
+    if (mode === "count") {
+      if (!currentPlan || !currentPlan.scale_px_per_unit) {
+        alert("Set the scale first with the ruler tool.");
+        setMode("none");
+        return;
+      }
+      drawPoint(x, y, "#639922");
+      const label = prompt("Label this count item (e.g. Outlet):", "Item") || "Item";
+      const res = await fetch(`/api/projects/${projectId}/measurements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan_id: currentPlan.id, type: "count", label, value: 1, unit: "ea" }),
+      });
+      const full = await res.json();
+      renderMeasurements(full.measurements);
+      return;
+    }
+  });
+
+  function redrawSavedOverlay() {
+    // Visual overlays for past measurements aren't persisted with coordinates in this
+    // prototype -- only the logical records are. The measurement list on the right is
+    // the source of truth; the canvas only shows markers for the current session's clicks.
+  }
+
+  document.getElementById("sendBtn").addEventListener("click", async () => {
+    const ids = [...checkedIds];
+    if (ids.length === 0) return;
+    await fetch(`/api/projects/${projectId}/send-to-estimate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ measurement_ids: ids }),
+    });
+    checkedIds.clear();
+    alert("Sent to estimate. Unit costs default to $0 -- set them on the Estimate tab.");
+    window.location.href = `/estimate.html?project=${projectId}`;
+  });
+
+  async function renderStoredPdf(url) {
+    const buf = await (await fetch(url)).arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    const page = await pdf.getPage(1);
+    const viewport = page.getViewport({ scale: 1 });
+    const targetWidth = 700;
+    const scaleFactor = targetWidth / viewport.width;
+    const scaledViewport = page.getViewport({ scale: scaleFactor });
+    canvas.width = scaledViewport.width;
+    canvas.height = scaledViewport.height;
+    await page.render({ canvasContext: ctx, viewport: scaledViewport }).promise;
+    const snap = document.createElement("canvas");
+    snap.width = canvas.width;
+    snap.height = canvas.height;
+    snap.getContext("2d").drawImage(canvas, 0, 0);
+    baseImage = snap;
+    redrawBase();
+  }
+
+  function renderStoredImage(url) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        canvas.width = 700;
+        canvas.height = img.height * (700 / img.width);
+        baseImage = img;
+        redrawBase();
+        resolve();
+      };
+      img.src = url;
+    });
+  }
+
+  async function refresh() {
+    const res = await fetch(`/api/projects/${projectId}`);
+    const full = await res.json();
+    document.getElementById("projName").textContent = full.project.name;
+    if (full.plan) {
+      currentPlan = full.plan;
+      renderScaleStatus();
+      canvas.style.display = "block";
+      uploadPrompt.style.display = "none";
+      try {
+        if (full.plan.mime_type === "application/pdf") {
+          await renderStoredPdf(full.plan.stored_path);
+        } else {
+          await renderStoredImage(full.plan.stored_path);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    renderMeasurements(full.measurements);
+  }
+
+  (async () => {
+    const me = await fe_requireAuth();
+    if (!me) return;
+    fe_renderAccountBadge(document.getElementById("accountBox"), me);
+    refresh();
+  })();
+</script>
+</body>
+</html>

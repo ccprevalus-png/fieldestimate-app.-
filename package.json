@@ -1,0 +1,13 @@
+{
+  "name": "fieldestimate-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FieldEstimate prototype -- estimating, takeoff, and proposals for contractors.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": "22"
+  }
+}

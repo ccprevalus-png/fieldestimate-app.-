@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FieldEstimate — Create account</title>
+<link rel="stylesheet" href="/style.css" />
+<style>
+  .app { max-width: 380px; }
+  .form-body { padding: 24px 24px 20px; }
+  .form-body label { display: block; font-size: 12px; color: var(--text-secondary); margin: 0 0 4px; }
+  .form-body input {
+    width: 100%; height: 34px; border: 1px solid var(--border-strong); border-radius: var(--radius);
+    padding: 0 10px; font-family: inherit; font-size: 13px; margin-bottom: 14px;
+  }
+  .form-body button { width: 100%; height: 36px; }
+  .error { font-size: 12px; color: #A32D2D; margin: -6px 0 14px; display: none; }
+  .switch { text-align: center; font-size: 12px; color: var(--text-secondary); padding: 0 24px 20px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header" style="justify-content:center">
+    <p class="proj-name">FieldEstimate</p>
+  </div>
+  <div class="form-body">
+    <p style="font-weight:500;font-size:15px;margin:0 0 16px">Create your company account</p>
+    <div class="error" id="err"></div>
+    <label for="companyName">Company name</label>
+    <input id="companyName" type="text" autocomplete="organization" />
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" />
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="new-password" />
+    <p style="font-size:11px;color:var(--text-muted);margin:-8px 0 14px">At least 8 characters.</p>
+    <button class="primary" id="signupBtn">Create account</button>
+  </div>
+  <div class="switch">Already have an account? <a href="/login.html">Log in</a></div>
+</div>
+<script>
+  async function doSignup() {
+    const company_name = document.getElementById("companyName").value.trim();
+    const email = document.getElementById("email").value.trim();
+    const password = document.getElementById("password").value;
+    const errEl = document.getElementById("err");
+    errEl.style.display = "none";
+    const res = await fetch("/api/auth/signup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ company_name, email, password }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      errEl.textContent = data.error || "Couldn't create account.";
+      errEl.style.display = "block";
+      return;
+    }
+    window.location.href = "/";
+  }
+  document.getElementById("signupBtn").addEventListener("click", doSignup);
+  document.getElementById("password").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doSignup();
+  });
+
+  fetch("/api/auth/me").then((r) => { if (r.ok) window.location.href = "/"; });
+</script>
+</body>
+</html>

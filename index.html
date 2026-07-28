@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FieldEstimate — Projects</title>
+<link rel="stylesheet" href="/style.css" />
+<style>
+  .proj-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+  }
+  .proj-row:last-child { border-bottom: none; }
+  .proj-row .links { display: flex; gap: 14px; font-size: 13px; }
+  .new-proj { padding: 16px 20px; display: flex; gap: 8px; border-bottom: 1px solid var(--border); }
+  .new-proj input {
+    flex: 1; height: 32px; border: 1px solid var(--border-strong); border-radius: var(--radius);
+    padding: 0 10px; font-family: inherit; font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div>
+      <p class="proj-name">FieldEstimate</p>
+      <p class="proj-sub">Projects</p>
+    </div>
+    <div class="actions" id="accountBox"></div>
+  </div>
+  <div class="new-proj">
+    <input id="newName" placeholder="Project name" />
+    <input id="newClient" placeholder="Client name" />
+    <button class="primary" id="createBtn">New project</button>
+  </div>
+  <div id="list"></div>
+  <div class="note">Prototype backend — data is stored locally in data/fieldestimate.db.</div>
+</div>
+<script src="/auth.js"></script>
+<script>
+  async function load() {
+    const res = await fetch("/api/projects");
+    const projects = await res.json();
+    const list = document.getElementById("list");
+    list.innerHTML = "";
+    if (projects.length === 0) {
+      list.innerHTML = '<div class="proj-row"><span style="color:var(--text-muted);font-size:13px">No projects yet.</span></div>';
+      return;
+    }
+    projects.forEach((p) => {
+      const row = document.createElement("div");
+      row.className = "proj-row";
+      row.innerHTML = `
+        <div>
+          <div style="font-weight:500;font-size:14px">${p.name}</div>
+          <div style="font-size:12px;color:var(--text-secondary)">${p.client_name || "No client set"} · <span class="badge">${p.status}</span></div>
+        </div>
+        <div class="links">
+          <a href="/estimate.html?project=${p.id}">Estimate</a>
+          <a href="/takeoff.html?project=${p.id}">Takeoff</a>
+          <a href="/proposal.html?project=${p.id}">Proposal</a>
+        </div>
+      `;
+      list.appendChild(row);
+    });
+  }
+
+  document.getElementById("createBtn").addEventListener("click", async () => {
+    const name = document.getElementById("newName").value.trim();
+    const client_name = document.getElementById("newClient").value.trim();
+    if (!name) return;
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, client_name }),
+    });
+    const full = await res.json();
+    window.location.href = `/estimate.html?project=${full.project.id}`;
+  });
+
+  (async () => {
+    const me = await fe_requireAuth();
+    if (!me) return;
+    fe_renderAccountBadge(document.getElementById("accountBox"), me);
+    load();
+  })();
+</script>
+</body>
+</html>

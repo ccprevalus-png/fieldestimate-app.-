@@ -1,0 +1,68 @@
+:root {
+  --navy: #1F3864;
+  --accent: #2E5395;
+  --border: #DADFE6;
+  --border-strong: #B8C1CD;
+  --text-secondary: #5A6472;
+  --text-muted: #8A93A0;
+  --surface-1: #F5F7FA;
+  --surface-2: #FFFFFF;
+  --radius: 8px;
+  --bg-accent: #EAF0F8;
+}
+* { box-sizing: border-box; }
+body {
+  font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  background: var(--surface-1);
+  margin: 0;
+  padding: 32px 16px;
+  color: #1a1a1a;
+}
+a { color: var(--accent); }
+.app {
+  max-width: 940px;
+  margin: 0 auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.header .proj-name { font-weight: 600; font-size: 16px; margin: 0; }
+.header .proj-sub { font-size: 12px; color: var(--text-secondary); margin: 2px 0 0; }
+.header .actions { display: flex; gap: 8px; }
+button {
+  font-family: inherit;
+  font-size: 13px;
+  padding: 0 14px;
+  height: 32px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  cursor: pointer;
+  color: #1a1a1a;
+}
+button:hover { background: var(--surface-1); }
+button.primary { border-color: var(--accent); color: var(--accent); font-weight: 500; }
+button.icon-btn {
+  width: 26px; height: 26px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 15px; color: var(--text-secondary); border-color: transparent;
+}
+button.icon-btn:hover { background: #FBEAF0; color: #C0392B; border-color: #F0C7C7; }
+button:disabled { opacity: 0.5; cursor: default; }
+.tabs { display: flex; border-bottom: 1px solid var(--border); }
+.tab {
+  padding: 10px 16px; font-size: 13px; color: var(--text-secondary);
+  border-bottom: 2px solid transparent; text-decoration: none;
+}
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 500; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.note { font-size: 11px; color: var(--text-muted); padding: 10px 20px; border-top: 1px solid var(--border); }
+.badge { font-size: 11px; padding: 3px 10px; border-radius: var(--radius); background: var(--bg-accent); color: var(--accent); }

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FieldEstimate — Proposal</title>
+<link rel="stylesheet" href="/style.css" />
+<style>
+  .app { max-width: 560px; }
+  .co-header { padding: 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: flex-start; }
+  .co-header .co { display: flex; align-items: center; gap: 10px; }
+  .co-header .avatar { width: 36px; height: 36px; border-radius: 8px; background: var(--bg-accent); display: flex; align-items: center; justify-content: center; color: var(--accent); font-weight: 600; font-size: 13px; }
+  .proj-block { padding: 20px 20px 0; }
+  .proj-block .p-title { font-size: 18px; font-weight: 600; margin: 0 0 2px; }
+  .proj-block .p-sub { font-size: 12px; color: var(--text-secondary); margin: 0 0 16px; }
+  .items { padding: 0 20px; }
+  .items table { border-collapse: collapse; }
+  .items th { text-align: left; font-weight: 400; color: var(--text-secondary); padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .items th.num, .items td.num { text-align: right; }
+  .items td { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .totals { padding: 10px 0 4px; }
+  .totals .row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; color: var(--text-secondary); }
+  .totals .total-row { display: flex; justify-content: space-between; padding: 10px 0 14px; font-size: 15px; font-weight: 600; border-top: 1px solid var(--border); }
+  .accept-bar { padding: 16px 20px; background: var(--surface-1); display: flex; align-items: center; justify-content: space-between; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="co-header">
+    <div class="co">
+      <div class="avatar">CB</div>
+      <div>
+        <p style="font-weight:600;font-size:14px;margin:0">Cleaton Builders</p>
+        <p style="font-size:12px;color:var(--text-secondary);margin:0">Licensed general contractor</p>
+      </div>
+    </div>
+    <span class="badge" id="statusBadge">draft</span>
+  </div>
+  <div style="padding:8px 20px 0;display:flex;justify-content:flex-end;gap:8px" id="accountBox"></div>
+  <div class="proj-block">
+    <p class="p-title" id="pTitle">Loading…</p>
+    <p class="p-sub" id="pSub"></p>
+  </div>
+  <div class="items">
+    <table style="width:100%">
+      <thead><tr><th>Item</th><th class="num">Amount</th></tr></thead>
+      <tbody id="itemsBody"></tbody>
+    </table>
+    <div class="totals" id="totalsRows"></div>
+    <div class="total-row"><span>Total</span><span id="totalOut">$0</span></div>
+  </div>
+  <div class="accept-bar">
+    <span style="font-size:12px;color:var(--text-secondary)" id="validThrough"></span>
+    <button class="primary" id="acceptBtn">Accept and sign</button>
+  </div>
+</div>
+
+<script src="/auth.js"></script>
+<script>
+  const params = new URLSearchParams(window.location.search);
+  const projectId = params.get("project") || "1";
+  const fmt = (n) => "$" + Math.round(n).toLocaleString("en-US");
+
+  async function load() {
+    const res = await fetch(`/api/projects/${projectId}/proposal`);
+    const full = await res.json();
+    document.getElementById("pTitle").textContent = full.project.name;
+    document.getElementById("pSub").textContent = `Prepared for ${full.project.client_name || "client"} · ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}`;
+    document.getElementById("statusBadge").textContent = full.project.status;
+
+    const body = document.getElementById("itemsBody");
+    body.innerHTML = "";
+    full.items.forEach((it) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${it.description}</td><td class="num">${fmt((it.qty || 0) * (it.unit_cost || 0))}</td>`;
+      body.appendChild(tr);
+    });
+
+    const t = full.totals;
+    document.getElementById("totalsRows").innerHTML = `
+      <div class="row"><span>Subtotal</span><span>${fmt(t.subtotal)}</span></div>
+      <div class="row"><span>Markup (${full.project.markup_pct}%)</span><span>${fmt(t.markupAmt)}</span></div>
+      <div class="row"><span>Sales tax (${full.project.tax_pct}%)</span><span>${fmt(t.taxAmt)}</span></div>
+    `;
+    document.getElementById("totalOut").textContent = fmt(t.total);
+
+    const validDate = new Date();
+    validDate.setDate(validDate.getDate() + 30);
+    document.getElementById("validThrough").textContent = `Valid through ${validDate.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}`;
+  }
+
+  document.getElementById("acceptBtn").addEventListener("click", async () => {
+    await fetch(`/api/projects/${projectId}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "accepted" }),
+    });
+    alert("Proposal accepted (demo only -- no e-signature capture wired up yet).");
+    load();
+  });
+
+  (async () => {
+    const me = await fe_requireAuth();
+    if (!me) return;
+    fe_renderAccountBadge(document.getElementById("accountBox"), me);
+    load();
+  })();
+</script>
+</body>
+</html>
